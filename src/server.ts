@@ -762,8 +762,10 @@ export class MeetingAgent extends Agent<Env, MeetingState> {
 
   private async transcribeChunk(role: Role, audio: Uint8Array) {
     try {
-      const result = await this.env.AI.run("@cf/openai/whisper", {
-        audio: [...audio]
+      const result = await this.env.AI.run("@cf/openai/whisper-large-v3-turbo", {
+        audio: Buffer.from(audio).toString("base64"),
+        task: "transcribe",
+        language: "en"
       });
       const text = (result as { text?: string }).text?.trim();
       if (!text) return;
