@@ -740,13 +740,16 @@ export class MeetingAgent extends Agent<Env, MeetingState> {
     return { ok: true };
   }
 
-  // Client frames audio chunks as: [roleByte, ...audioBytes]. roleByte 0 = me
-  // (local mic), 1 = them (shared tab audio from the call).
+  // Client frames audio chunks as: [roleByte, capturedAt(8-byte float64 LE),
+  // ...audioBytes]. roleByte 0 = me (local mic), 1 = them (shared tab audio
+  // from the call). capturedAt is when recording of the chunk started, used
+  // to order transcript lines by when they were spoken rather than by when
+  // (possibly concurrent) transcription happened to finish.
   async onMessage(conn: Connection, message: WSMessage) {
     if (typeof message === "string" || !(message instanceof ArrayBuffer))
       return;
     if (this.state.status !== "recording") return;
-    if (message.byteLength < 2) return;
+    if (message.byteLength < 9) return;
     if (message.byteLength > MAX_AUDIO_CHUNK_BYTES) {
       console.warn(
         `rejected oversized audio chunk: ${message.byteLength} bytes`
@@ -756,11 +759,16 @@ export class MeetingAgent extends Agent<Env, MeetingState> {
 
     const bytes = new Uint8Array(message);
     const role: Role = bytes[0] === 1 ? "them" : "me";
-    const audio = bytes.subarray(1);
-    await this.transcribeChunk(role, audio);
+    const capturedAt = new DataView(message).getFloat64(1, true);
+    const audio = bytes.subarray(9);
+    await this.transcribeChunk(role, audio, capturedAt);
   }
 
-  private async transcribeChunk(role: Role, audio: Uint8Array) {
+  private async transcribeChunk(
+    role: Role,
+    audio: Uint8Array,
+    capturedAt: number
+  ) {
     try {
       const result = await this.env.AI.run("@cf/openai/whisper-large-v3-turbo", {
         audio: Buffer.from(audio).toString("base64"),
@@ -774,12 +782,14 @@ export class MeetingAgent extends Agent<Env, MeetingState> {
         id: crypto.randomUUID(),
         role,
         text,
-        ts: Date.now()
+        ts: capturedAt
       };
-      this.setState({
-        ...this.state,
-        transcript: [...this.state.transcript, line]
-      });
+      const transcript = [...this.state.transcript];
+      let i = transcript.length;
+      while (i > 0 && transcript[i - 1].ts > line.ts) i--;
+      transcript.splice(i, 0, line);
+
+      this.setState({ ...this.state, transcript });
       this.broadcast(JSON.stringify({ type: "transcript", line }));
 
       await this.maybeGenerateNote();

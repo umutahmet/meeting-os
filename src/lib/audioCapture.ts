@@ -65,8 +65,10 @@ export function startPcmCapture(
   const targetSamples = ctx.sampleRate * CHUNK_SECONDS;
   let buffers: Float32Array[] = [];
   let collected = 0;
+  let chunkStartedAt = Date.now();
 
   processor.onaudioprocess = (e) => {
+    if (collected === 0) chunkStartedAt = Date.now();
     buffers.push(new Float32Array(e.inputBuffer.getChannelData(0)));
     collected += e.inputBuffer.length;
     if (collected < targetSamples) return;
@@ -82,10 +84,14 @@ export function startPcmCapture(
 
     if (rms(merged) < SILENCE_RMS_THRESHOLD) return;
 
+    // Frame: [roleByte, capturedAt(8-byte float64 LE), ...wavBytes]. capturedAt
+    // is the chunk's recording start, used server-side to order transcript
+    // lines by when they were spoken rather than when transcription finished.
     const wav = encodeWav(merged, ctx.sampleRate);
-    const framed = new Uint8Array(wav.byteLength + 1);
+    const framed = new Uint8Array(wav.byteLength + 9);
     framed[0] = roleByte;
-    framed.set(new Uint8Array(wav), 1);
+    new DataView(framed.buffer).setFloat64(1, chunkStartedAt, true);
+    framed.set(new Uint8Array(wav), 9);
     agent.send(framed.buffer);
   };
 

@@ -43,7 +43,13 @@ export function MeetingView({ meetingId }: { meetingId: string }) {
           setState(normalizeState(msg.state as Partial<MeetingState>));
         } else if (msg.type === "transcript") {
           const line = msg.line as TranscriptLine;
-          setState((s) => ({ ...s, transcript: [...s.transcript, line] }));
+          setState((s) => {
+            const transcript = [...s.transcript];
+            let i = transcript.length;
+            while (i > 0 && transcript[i - 1].ts > line.ts) i--;
+            transcript.splice(i, 0, line);
+            return { ...s, transcript };
+          });
         } else if (msg.type === "note") {
           const note = msg.note as NoteItem;
           setState((s) => ({ ...s, notes: [...s.notes, note] }));
